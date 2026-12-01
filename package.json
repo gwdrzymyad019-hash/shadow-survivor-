@@ -1,0 +1,11 @@
+{
+  "name": "shadow-survivor",
+  "displayName": "بازمانده جنگل",
+  "version": "1.0.0",
+  "description": "Shadow Survivor forest survival game",
+  "main": "index.js",
+  "scripts": {"build:android": "cordova build android"},
+  "dependencies": {"cordova-android": "^13.0.0", "tapsell-v3-cordova-plugin": "^3.0.45"},
+  "devDependencies": {"cordova": "^12.0.0"},
+  "cordova": {"platforms": ["android"], "plugins": {"tapsell-v3-cordova-plugin": {}}}
+}
