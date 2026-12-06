@@ -1,9 +1,14 @@
+
 name: Build Android Release APK
 
 on:
   workflow_dispatch:
   push:
-    branches: [ main ]
+    branches:
+      - main
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -16,7 +21,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: '20'
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -24,53 +29,102 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: |
+            platforms;android-34
+            build-tools;35.0.0
+
       - name: Install dependencies
         run: npm install
 
-      - name: Prepare release keystore
+      - name: Validate release secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          test -n "$KEYSTORE_BASE64" || { echo "Missing keystore secret"; exit 1; }
+          test -n "$STORE_PASSWORD" || { echo "Missing store password"; exit 1; }
+          test -n "$KEY_ALIAS" || { echo "Missing key alias"; exit 1; }
+          test -n "$KEY_PASSWORD" || { echo "Missing key password"; exit 1; }
+          echo "All signing secrets are available."
+
+      - name: Decode release keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release-keystore.jks"
+          test -s "$RUNNER_TEMP/release-keystore.jks"
+          echo "Keystore file created."
 
-      - name: Create signing configuration
+      - name: Validate keystore and alias
+        env:
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          keytool -list \
+            -keystore "$RUNNER_TEMP/release-keystore.jks" \
+            -storepass "$STORE_PASSWORD" \
+            -alias "$KEY_ALIAS" > /dev/null
+          echo "Keystore and alias are valid."
+
+      - name: Add Cordova Android
+        run: npx cordova platform add android@13.0.0
+
+      - name: Build unsigned release APK
+        run: npx cordova build android --release
+
+      - name: Find release APK
+        run: |
+          mkdir -p release-apk
+          APK_PATH=$(find platforms/android -type f \
+            -path '*/outputs/apk/release/*.apk' \
+            | head -n 1)
+
+          if [ -z "$APK_PATH" ]; then
+            echo "Release APK was not generated."
+            exit 1
+          fi
+
+          cp "$APK_PATH" "$RUNNER_TEMP/unsigned.apk"
+          echo "Release APK found."
+
+      - name: Align APK
+        run: |
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" \
+            -f -v 4 \
+            "$RUNNER_TEMP/unsigned.apk" \
+            "$RUNNER_TEMP/aligned.apk"
+
+      - name: Sign release APK
         env:
           STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          node <<'NODE'
-          const fs = require('fs');
-          const path = require('path');
-          const config = {
-            android: {
-              release: {
-                keystore: path.join(process.env.RUNNER_TEMP, 'release-keystore.jks'),
-                storePassword: process.env.STORE_PASSWORD,
-                alias: process.env.KEY_ALIAS,
-                password: process.env.KEY_PASSWORD,
-                packageType: 'apk'
-              }
-            }
-          };
-          fs.writeFileSync('build.json', JSON.stringify(config));
-          NODE
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign \
+            --ks "$RUNNER_TEMP/release-keystore.jks" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:STORE_PASSWORD \
+            --key-pass env:KEY_PASSWORD \
+            --out release-apk/Shadow-Survivor-release.apk \
+            "$RUNNER_TEMP/aligned.apk"
 
-      - name: Add Android platform
-        run: npx cordova platform add android@13.0.0
-
-      - name: Build signed release APK
-        run: npx cordova build android --release --buildConfig=build.json
-
-      - name: Prepare APK
+      - name: Verify APK signature
         run: |
-          mkdir -p release-apk
-          cp platforms/android/app/build/outputs/apk/release/*.apk release-apk/Shadow-Survivor-release.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify \
+            --verbose \
+            --print-certs \
+            release-apk/Shadow-Survivor-release.apk
 
-      - name: Upload release APK
+      - name: Upload signed release APK
         uses: actions/upload-artifact@v4
         with:
           name: shadow-survivor-release-apk
           path: release-apk/Shadow-Survivor-release.apk
           if-no-files-found: error
+          retention-days: 30
 
