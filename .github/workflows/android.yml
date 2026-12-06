@@ -1,4 +1,3 @@
-
 name: Build Android Release APK
 
 on:
@@ -126,5 +125,6 @@ jobs:
           name: shadow-survivor-release-apk
           path: release-apk/Shadow-Survivor-release.apk
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 3
+
 
