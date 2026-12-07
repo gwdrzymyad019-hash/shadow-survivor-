@@ -129,6 +129,6 @@ jobs:
           path: release-apk/Shadow-Survivor-release.apk
           if-no-files-found: error
           retention-days: 7
-concurrency: 
-
+          retention-days: 7
+          
 
