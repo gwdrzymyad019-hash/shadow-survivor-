@@ -1,4 +1,5 @@
 
+
 name: Build Android Release APK
 
 on:
@@ -15,50 +16,49 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: دریافت فایل‌های بازی
+      - name: Checkout project
         uses: actions/checkout@v4
 
-      - name: نصب Node.js
+      - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
-      - name: نصب جاوا
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: نصب ابزارهای اندروید
+      - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: نصب نسخه‌های مورد نیاز اندروید
-        run: |
-          sdkmanager "platforms;android-34" "build-tools;35.0.0"
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-34" "build-tools;35.0.0"
 
-      - name: نصب وابستگی‌های بازی
+      - name: Install dependencies
         run: npm install
 
-      - name: بررسی کلید انتشار
+      - name: Check release secrets
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          test -n "$KEYSTORE_BASE64" || { echo "کلید انتشار پیدا نشد"; exit 1; }
-          test -n "$STORE_PASSWORD" || { echo "رمز کلید پیدا نشد"; exit 1; }
-          test -n "$KEY_ALIAS" || { echo "نام کلید پیدا نشد"; exit 1; }
-          test -n "$KEY_PASSWORD" || { echo "رمز امضا پیدا نشد"; exit 1; }
+          test -n "$KEYSTORE_BASE64" || exit 1
+          test -n "$STORE_PASSWORD" || exit 1
+          test -n "$KEY_ALIAS" || exit 1
+          test -n "$KEY_PASSWORD" || exit 1
 
-      - name: آماده کردن کلید انتشار
+      - name: Prepare release keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
           test -s "$RUNNER_TEMP/release.jks"
 
-      - name: بررسی صحت کلید
+      - name: Validate keystore
         env:
           STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -68,13 +68,13 @@ jobs:
             -storepass "$STORE_PASSWORD" \
             -alias "$KEY_ALIAS" > /dev/null
 
-      - name: نصب پلتفرم اندروید
+      - name: Add Cordova Android
         run: npx cordova platform add android@13.0.0
 
-      - name: ساخت نسخه انتشار بازی
+      - name: Build release APK
         run: npx cordova build android --release
 
-      - name: پیدا کردن فایل APK
+      - name: Find release APK
         run: |
           mkdir -p release-apk
 
@@ -87,21 +87,21 @@ jobs:
           fi
 
           if [ -z "$APK_PATH" ]; then
-            echo "فایل APK ساخته نشده است."
+            echo "APK file was not generated."
             find platforms/android -name '*.apk'
             exit 1
           fi
 
           cp "$APK_PATH" "$RUNNER_TEMP/unsigned.apk"
 
-      - name: مرتب کردن فایل APK
+      - name: Align APK
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" \
             -f -v 4 \
             "$RUNNER_TEMP/unsigned.apk" \
             "$RUNNER_TEMP/aligned.apk"
 
-      - name: امضای نسخه انتشار
+      - name: Sign release APK
         env:
           STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -115,19 +115,19 @@ jobs:
             --out release-apk/Shadow-Survivor-release.apk \
             "$RUNNER_TEMP/aligned.apk"
 
-      - name: بررسی امضای بازی
+      - name: Verify APK signature
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify \
             --verbose \
             --print-certs \
             release-apk/Shadow-Survivor-release.apk
 
-      - name: آماده کردن فایل برای دانلود
+      - name: Upload signed APK
         uses: actions/upload-artifact@v4
         with:
           name: shadow-survivor-release-apk
-          
+          path: release-apk/Shadow-Survivor-release.apk
+          if-no-files-found: error
           retention-days: 7
-          
           
 
